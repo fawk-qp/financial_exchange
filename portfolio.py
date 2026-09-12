@@ -8,9 +8,6 @@ import numpy as np
 import matplotlib.pyplot as plt
 from datetime import datetime, timedelta, timezone
 from dotenv import load_dotenv
-from sklearn.ensemble import RandomForestRegressor
-from sklearn.preprocessing import MinMaxScaler
-from sklearn.metrics import mean_squared_error
 
 # Устанавливаем UTF-8 кодировку для консоли Windows
 if sys.platform == 'win32':
@@ -22,27 +19,67 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 # ==============================================================================
 # АРХИТЕКТУРНЫЙ БЛОК: ИНИЦИАЛИЗАЦИЯ ОКРУЖЕНИЯ
-# ------------------------------------------------------------------------------
-# АНАЛИТИКА: Использование dotenv реализует методологию 12-Factor App 
-# (Конфигурация через переменные среды). Это обеспечивает изоляцию секретов 
-# от бизнес-логики (Security by Design). Алгоритм готов к контейнеризации (Docker).
 # ==============================================================================
 load_dotenv()
 
-# Настройка структурированного логирования
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-    handlers=[
-        logging.FileHandler('portfolio_monitor.log', encoding='utf-8'),
-        logging.StreamHandler()
-    ]
-)
-logger = logging.getLogger(__name__)
+# Настройка структурированного логирования с ротацией
+from logging.handlers import RotatingFileHandler
 
-TINKOFF_TOKEN = os.getenv("TINKOFF_TOKEN")
-TG_BOT_TOKEN = os.getenv("TG_BOT_TOKEN")
-TG_CHAT_ID = os.getenv("TG_CHAT_ID")
+def setup_logging():
+    """Настройка улучшенного логирования с ротацией"""
+    # Создаем formatter
+    formatter = logging.Formatter(
+        '%(asctime)s - %(name)s - %(levelname)s - [%(filename)s:%(lineno)d] - %(message)s',
+        datefmt='%Y-%m-%d %H:%M:%S'
+    )
+    
+    # File handler с ротацией (максимум 5MB, храним 3 файла)
+    file_handler = RotatingFileHandler(
+        'portfolio_monitor.log',
+        maxBytes=5*1024*1024,  # 5MB
+        backupCount=3,
+        encoding='utf-8'
+    )
+    file_handler.setFormatter(formatter)
+    file_handler.setLevel(logging.INFO)
+    
+    # Console handler
+    console_handler = logging.StreamHandler()
+    console_handler.setFormatter(formatter)
+    console_handler.setLevel(logging.INFO)
+    
+    # Root logger
+    root_logger = logging.getLogger()
+    root_logger.setLevel(logging.INFO)
+    root_logger.addHandler(file_handler)
+    root_logger.addHandler(console_handler)
+    
+    return logging.getLogger(__name__)
+
+logger = setup_logging()
+
+# Инициализация безопасного хранилища токенов
+try:
+    from secure_storage import init_tokens_from_env, get_token
+    init_tokens_from_env()
+    
+    TINKOFF_TOKEN = get_token("TINKOFF_TOKEN")
+    TG_BOT_TOKEN = get_token("TELEGRAM_BOT_TOKEN")
+    TG_CHAT_ID = get_token("TG_CHAT_ID")
+    
+    # Fallback to environment if secure storage fails
+    if not TINKOFF_TOKEN:
+        TINKOFF_TOKEN = os.getenv("TINKOFF_TOKEN")
+    if not TG_BOT_TOKEN:
+        TG_BOT_TOKEN = os.getenv("TG_BOT_TOKEN") or os.getenv("TELEGRAM_BOT_TOKEN")
+    if not TG_CHAT_ID:
+        TG_CHAT_ID = os.getenv("TG_CHAT_ID")
+        
+except ImportError:
+    logger.warning("Secure storage not available, using environment variables")
+    TINKOFF_TOKEN = os.getenv("TINKOFF_TOKEN")
+    TG_BOT_TOKEN = os.getenv("TG_BOT_TOKEN") or os.getenv("TELEGRAM_BOT_TOKEN")
+    TG_CHAT_ID = os.getenv("TG_CHAT_ID")
 
 if not TINKOFF_TOKEN or not TG_BOT_TOKEN or not TG_CHAT_ID:
     raise ValueError("КРИТИЧЕСКАЯ ОШИБКА: Проверь наличие файла .env и всех ключей в нем!")
@@ -275,173 +312,21 @@ def get_historical_candles(figi, days_back=30):
     return []
 
 # ==============================================================================
-# МОДУЛЬ ПРОГНОЗИРОВАНИЯ (MACHINE LEARNING)
-# ==============================================================================
-class PricePredictor:
-    """
-    Модуль машинного обучения для прогнозирования цен на основе исторических данных.
-    Использует Random Forest для регрессии и генерации прогнозов.
-    """
-    
-    def __init__(self):
-        self.model = RandomForestRegressor(n_estimators=100, random_state=42)
-        self.scaler = MinMaxScaler()
-        self.is_trained = False
-    
-    def prepare_features(self, prices, window_size=10):
-        """
-        Подготовка признаков для ML модели: скользящие окна, индикаторы
-        """
-        if len(prices) < window_size + 5:
-            return None, None
-        
-        features = []
-        targets = []
-        
-        for i in range(window_size, len(prices) - 1):
-            # Скользящее окно цен
-            window = prices[i-window_size:i]
-            
-            # Технические индикаторы как признаки
-            sma_short = sum(window[-5:]) / 5 if len(window) >= 5 else window[-1]
-            sma_long = sum(window) / len(window)
-            momentum = (window[-1] - window[0]) / window[0] if window[0] != 0 else 0
-            volatility = np.std(window) if len(window) > 1 else 0
-            
-            # Собираем признаки
-            feature_vector = [
-                window[-1],  # Текущая цена
-                sma_short,   # Короткое SMA
-                sma_long,    # Длинное SMA
-                momentum,    # Импульс
-                volatility,  # Волатильность
-                np.mean(window),  # Среднее
-                np.median(window) # Медиана
-            ]
-            
-            features.append(feature_vector)
-            targets.append(prices[i + 1])  # Следующая цена как цель
-        
-        return np.array(features), np.array(targets)
-    
-    def train(self, prices):
-        """
-        Обучение модели на исторических данных
-        """
-        try:
-            if len(prices) < 20:
-                logger.warning("Недостаточно данных для обучения модели")
-                return False
-            
-            features, targets = self.prepare_features(prices)
-            if features is None or len(features) < 10:
-                logger.warning("Не удалось подготовить признаки для обучения")
-                return False
-            
-            # Нормализация данных
-            features_scaled = self.scaler.fit_transform(features)
-            
-            # Обучение модели
-            self.model.fit(features_scaled, targets)
-            self.is_trained = True
-            
-            # Оценка качества модели
-            predictions = self.model.predict(features_scaled)
-            mse = mean_squared_error(targets, predictions)
-            logger.info(f"Модель обучена. MSE: {mse:.4f}")
-            
-            return True
-        except Exception as e:
-            logger.error(f"Ошибка при обучении модели: {e}")
-            return False
-    
-    def predict(self, prices, days_ahead=5):
-        """
-        Прогноз цены на несколько дней вперед
-        """
-        if not self.is_trained:
-            logger.warning("Модель не обучена. Прогноз невозможен.")
-            return None
-        
-        try:
-            features, _ = self.prepare_features(prices)
-            if features is None:
-                return None
-            
-            features_scaled = self.scaler.transform(features)
-            last_features = features_scaled[-1:]  # Последние доступные признаки
-            
-            predictions = []
-            current_prices = prices.copy()
-            
-            for _ in range(days_ahead):
-                # Прогнозируем следующую цену
-                next_price = self.model.predict(last_features)[0]
-                predictions.append(next_price)
-                
-                # Обновляем данные для следующего прогноза
-                current_prices = np.append(current_prices[1:], next_price)
-                new_features, _ = self.prepare_features(current_prices)
-                if new_features is not None:
-                    last_features = self.scaler.transform(new_features[-1:])
-            
-            return predictions
-        except Exception as e:
-            logger.error(f"Ошибка при прогнозировании: {e}")
-            return None
-    
-    def get_prediction_confidence(self, prices):
-        """
-        Оценка уверенности в прогнозе на основе волатильности
-        """
-        if len(prices) < 10:
-            return 0.0
-        
-        recent_volatility = np.std(prices[-10:])
-        avg_price = np.mean(prices[-10:])
-        
-        # Чем ниже волатильность, тем выше уверенность
-        volatility_ratio = recent_volatility / avg_price if avg_price != 0 else 1
-        confidence = max(0, min(1, 1 - volatility_ratio * 10))  # Нормализация
-        
-        return confidence
-
-# ==============================================================================
-# МОДУЛЬ ТЕХНИЧЕСКОГО АНАЛИЗА
+# МОДУЛЬ ТЕХНИЧЕСКОГО АНАЛИЗА (УПРОЩЕННЫЙ)
 # ==============================================================================
 class TechnicalIndicators:
     """
-    Расширенный модуль технического анализа для прогнозирования движения цен.
-    Включает классические индикаторы для принятия торговых решений.
+    Упрощенный модуль технического анализа для базовых сигналов.
+    Только базовые индикаторы для ребалансировки, без ML-прогнозов.
     """
-    
-    @staticmethod
-    def calculate_sma(prices, period):
-        """Простое скользящее среднее"""
-        if len(prices) < period:
-            return None
-        return sum(prices[-period:]) / period
-    
-    @staticmethod
-    def calculate_ema(prices, period):
-        """Экспоненциальное скользящее среднее"""
-        if len(prices) < period:
-            return None
-        multiplier = 2 / (period + 1)
-        ema = prices[0]
-        for price in prices[1:]:
-            ema = (price * multiplier) + (ema * (1 - multiplier))
-        return ema
     
     @staticmethod
     def calculate_rsi(prices, period=14):
         """
-        Индекс относительной силы (RSI) - осциллятор для определения перекупленности/перепроданности
-        RSI > 70: перекуплен (продавать)
-        RSI < 30: перепродан (покупать)
+        Индекс относительной силы (RSI) - базовый индикатор
         """
         if len(prices) < period + 1:
-            return 50  # Нейтральное значение при недостатке данных
+            return 50  # Нейтральное значение
         
         deltas = [prices[i] - prices[i-1] for i in range(1, len(prices))]
         gains = [d for d in deltas if d > 0]
@@ -459,99 +344,6 @@ class TechnicalIndicators:
         rs = avg_gain / avg_loss
         rsi = 100 - (100 / (1 + rs))
         return rsi
-    
-    @staticmethod
-    def calculate_macd(prices, fast=12, slow=26, signal=9):
-        """
-        MACD (Moving Average Convergence Divergence) - трендовый индикатор
-        Возвращает: (macd_line, signal_line, histogram)
-        """
-        if len(prices) < slow + signal:
-            return None, None, None
-        
-        ema_fast = TechnicalIndicators.calculate_ema(prices, fast)
-        ema_slow = TechnicalIndicators.calculate_ema(prices, slow)
-        
-        if ema_fast is None or ema_slow is None:
-            return None, None, None
-        
-        macd_line = ema_fast - ema_slow
-        
-        # Для signal line нужен исторический MACD
-        # Упрощенный подход: используем текущие значения
-        signal_line = macd_line * 0.2  # Упрощение
-        histogram = macd_line - signal_line
-        
-        return macd_line, signal_line, histogram
-    
-    @staticmethod
-    def calculate_bollinger_bands(prices, period=20, std_dev=2):
-        """
-        Bollinger Bands - волатильность и уровни поддержки/сопротивления
-        Возвращает: (upper_band, middle_band, lower_band)
-        """
-        if len(prices) < period:
-            return None, None, None
-        
-        middle_band = TechnicalIndicators.calculate_sma(prices, period)
-        if middle_band is None:
-            return None, None, None
-        
-        std = np.std(prices[-period:])
-        upper_band = middle_band + (std_dev * std)
-        lower_band = middle_band - (std_dev * std)
-        
-        return upper_band, middle_band, lower_band
-    
-    @staticmethod
-    def get_technical_signals(candles):
-        """
-        Комплексный анализ всех индикаторов и возвод сводки сигналов
-        """
-        if len(candles) < 20:
-            return {"status": "insufficient_data", "signals": []}
-        
-        closes = [parse_money(c.get('close')) for c in candles]
-        
-        # Расчет индикаторов
-        sma_short = TechnicalIndicators.calculate_sma(closes, 5)
-        sma_long = TechnicalIndicators.calculate_sma(closes, 14)
-        rsi = TechnicalIndicators.calculate_rsi(closes, 14)
-        macd, signal, hist = TechnicalIndicators.calculate_macd(closes)
-        bb_upper, bb_middle, bb_lower = TechnicalIndicators.calculate_bollinger_bands(closes)
-        
-        current_price = closes[-1]
-        signals = []
-        
-        # SMA сигналы
-        if sma_short and sma_long:
-            if sma_short > sma_long and current_price > sma_short:
-                signals.append({"indicator": "SMA", "signal": "BULLISH", "strength": "STRONG"})
-            elif sma_short < sma_long and current_price < sma_short:
-                signals.append({"indicator": "SMA", "signal": "BEARISH", "strength": "STRONG"})
-        
-        # RSI сигналы
-        if rsi > 70:
-            signals.append({"indicator": "RSI", "signal": "OVERBOUGHT", "strength": "WEAK", "value": rsi})
-        elif rsi < 30:
-            signals.append({"indicator": "RSI", "signal": "OVERSOLD", "strength": "WEAK", "value": rsi})
-        
-        # Bollinger Bands сигналы
-        if bb_upper and bb_lower:
-            if current_price > bb_upper:
-                signals.append({"indicator": "BB", "signal": "UPPER_BREAK", "strength": "MODERATE"})
-            elif current_price < bb_lower:
-                signals.append({"indicator": "BB", "signal": "LOWER_BREAK", "strength": "MODERATE"})
-        
-        return {
-            "status": "success",
-            "current_price": current_price,
-            "rsi": rsi,
-            "sma_short": sma_short,
-            "sma_long": sma_long,
-            "bollinger": {"upper": bb_upper, "middle": bb_middle, "lower": bb_lower},
-            "signals": signals
-        }
 
 # ==============================================================================
 # МОДУЛЬ ВИЗУАЛИЗАЦИИ
@@ -610,90 +402,7 @@ class PortfolioVisualizer:
             logger.error(f"Ошибка при создании графика распределения: {e}")
             return None
     
-    @staticmethod
-    def plot_technical_indicators(candles, ticker):
-        """
-        График цены с техническими индикаторами
-        """
-        try:
-            if len(candles) < 20:
-                logger.warning(f"Недостаточно данных для графического анализа {ticker}")
-                return None
-            
-            closes = [parse_money(c.get('close')) for c in candles]
-            dates = [datetime.fromisoformat(c['time'].replace('Z', '+00:00')) for c in candles]
-            
-            # Расчет индикаторов
-            tech_analysis = TechnicalIndicators.get_technical_signals(candles)
-            
-            fig, (ax1, ax2, ax3) = plt.subplots(3, 1, figsize=(14, 12), sharex=True)
-            
-            # График цены и Bollinger Bands
-            ax1.plot(dates, closes, label='Price', linewidth=2, color='blue')
-            
-            if tech_analysis['bollinger']['upper']:
-                bb_upper = [tech_analysis['bollinger']['upper']] * len(dates)
-                bb_middle = [tech_analysis['bollinger']['middle']] * len(dates)
-                bb_lower = [tech_analysis['bollinger']['lower']] * len(dates)
-                
-                ax1.plot(dates, bb_upper, label='BB Upper', linestyle='--', alpha=0.7, color='red')
-                ax1.plot(dates, bb_middle, label='BB Middle', linestyle='--', alpha=0.7, color='orange')
-                ax1.plot(dates, bb_lower, label='BB Lower', linestyle='--', alpha=0.7, color='green')
-                ax1.fill_between(dates, bb_upper, bb_lower, alpha=0.1)
-            
-            ax1.set_title(f'{ticker} - Price & Bollinger Bands', fontsize=14, fontweight='bold')
-            ax1.set_ylabel('Price (₽)')
-            ax1.legend()
-            ax1.grid(True, alpha=0.3)
-            
-            # График SMA
-            if tech_analysis['sma_short'] and tech_analysis['sma_long']:
-                sma_short = [tech_analysis['sma_short']] * len(dates)
-                sma_long = [tech_analysis['sma_long']] * len(dates)
-                
-                ax2.plot(dates, closes, label='Price', alpha=0.5, color='blue')
-                ax2.plot(dates, sma_short, label='SMA (5)', linewidth=2, color='orange')
-                ax2.plot(dates, sma_long, label='SMA (14)', linewidth=2, color='red')
-            
-            ax2.set_title('Moving Averages', fontsize=12, fontweight='bold')
-            ax2.set_ylabel('Price (₽)')
-            ax2.legend()
-            ax2.grid(True, alpha=0.3)
-            
-            # График RSI
-            rsi_values = []
-            for i in range(len(closes)):
-                if i >= 14:
-                    window = closes[:i+1]
-                    rsi = TechnicalIndicators.calculate_rsi(window)
-                    rsi_values.append(rsi)
-                else:
-                    rsi_values.append(50)  # Нейтральное значение
-            
-            ax3.plot(dates, rsi_values, label='RSI', linewidth=2, color='purple')
-            ax3.axhline(y=70, color='r', linestyle='--', alpha=0.5, label='Overbought (70)')
-            ax3.axhline(y=30, color='g', linestyle='--', alpha=0.5, label='Oversold (30)')
-            ax3.axhline(y=50, color='gray', linestyle='-', alpha=0.3, label='Neutral (50)')
-            
-            ax3.set_title('RSI Indicator', fontsize=12, fontweight='bold')
-            ax3.set_ylabel('RSI')
-            ax3.set_xlabel('Date')
-            ax3.set_ylim(0, 100)
-            ax3.legend()
-            ax3.grid(True, alpha=0.3)
-            
-            plt.xticks(rotation=45)
-            plt.tight_layout()
-            
-            filename = f'technical_analysis_{ticker}_{datetime.now().strftime("%Y%m%d_%H%M%S")}.png'
-            plt.savefig(filename, dpi=300, bbox_inches='tight')
-            plt.close()
-            
-            logger.info(f"График технического анализа сохранен: {filename}")
-            return filename
-        except Exception as e:
-            logger.error(f"Ошибка при создании графика технического анализа: {e}")
-            return None
+
     
     @staticmethod
     def plot_performance_chart(portfolio_data):
@@ -854,99 +563,47 @@ class RiskManager:
 # ==============================================================================
 # ЯДРО АНАЛИТИКИ И ПРИНЯТИЯ РЕШЕНИЙ (DECISION ENGINE)
 # ==============================================================================
-def get_smart_decision(ticker, current_weight, profit_pct, candles, predictor=None):
+def get_smart_decision(ticker, current_weight, profit_pct, candles):
     """
-    АНАЛИТИКА АЛГОРИТМА: Мультифакторная модель с улучшенными индикаторами и ML-прогнозированием.
-    Сигналы переведены в стандартный формат FIX-протокола (Financial Information eXchange), 
-    используемый на биржах (BUY, SELL, HOLD, TAKE PROFIT, STOP LOSS).
+    Упрощенная логика принятия решений на основе ребалансировки и базовых сигналов.
+    Без ML-прогнозов, только классические подходы.
     """
     clean_ticker = ticker.replace('@', '')
     target_weight = TARGET_ALLOCATION.get(clean_ticker, 0.0)
     weight_diff = current_weight - target_weight
     
-    # Получаем технические сигналы
-    tech_analysis = TechnicalIndicators.get_technical_signals(candles)
+    # Базовый RSI для простых сигналов
+    rsi = 50
+    if len(candles) >= 15:
+        closes = [parse_money(c.get('close')) for c in candles]
+        rsi = TechnicalIndicators.calculate_rsi(closes)
     
-    if tech_analysis["status"] == "insufficient_data":
-        logger.warning(f"Недостаточно данных для технического анализа {clean_ticker}")
-        return "HOLD"
-    
-    rsi = tech_analysis.get("rsi", 50)
-    signals = tech_analysis.get("signals", [])
-    
-    # ML-прогноз если доступен
-    ml_signal = "NEUTRAL"
-    ml_confidence = 0.0
-    
-    if predictor and predictor.is_trained:
-        prices = [parse_money(c.get('close')) for c in candles]
-        predictions = predictor.predict(prices, days_ahead=3)
-        
-        if predictions and len(predictions) > 0:
-            current_price = prices[-1]
-            avg_prediction = np.mean(predictions)
-            price_change_pct = (avg_prediction - current_price) / current_price * 100 if current_price != 0 else 0
-            
-            ml_confidence = predictor.get_prediction_confidence(prices)
-            
-            if price_change_pct > 2 and ml_confidence > 0.6:
-                ml_signal = "BULLISH"
-            elif price_change_pct < -2 and ml_confidence > 0.6:
-                ml_signal = "BEARISH"
-            
-            logger.info(f"{clean_ticker} ML-прогноз: {price_change_pct:+.2f}%, уверенность: {ml_confidence:.2f}")
-    
-    # Определение тренда на основе множества сигналов
-    bullish_signals = sum(1 for s in signals if s["signal"] in ["BULLISH", "OVERSOLD", "LOWER_BREAK"])
-    bearish_signals = sum(1 for s in signals if s["signal"] in ["BEARISH", "OVERBOUGHT", "UPPER_BREAK"])
-    
-    if ml_signal == "BULLISH":
-        bullish_signals += 2  # Даем ML сигнал больший вес
-    elif ml_signal == "BEARISH":
-        bearish_signals += 2
-    
-    if bullish_signals > bearish_signals:
-        trend = "UP"
-    elif bearish_signals > bullish_signals:
-        trend = "DOWN"
-    else:
-        trend = "FLAT"
-    
-    logger.info(f"{clean_ticker} - RSI: {rsi:.1f}, Trend: {trend}, Signals: {len(signals)}")
+    logger.info(f"{clean_ticker} - RSI: {rsi:.1f}, Weight diff: {weight_diff:+.1f}%")
 
-    # ПАССИВНЫЕ ИНСТРУМЕНТЫ (Фонды)
+    # ПАССИВНЫЕ ИНСТРУМЕНТЫ (Фонды) - только ребалансировка
     if clean_ticker in ['LQDT', 'TGLD']:
         if weight_diff < -5.0: return "REBALANCE (BUY)"
         elif weight_diff > 5.0: return "REBALANCE (SELL)"
         return "HOLD"
 
-    # АГРЕССИВНЫЕ ИНСТРУМЕНТЫ (Акции) с улучшенной логикой
+    # АГРЕССИВНЫЕ ИНСТРУМЕНТЫ (Акции) - базовая логика
     if profit_pct >= 15.0: 
         return "TAKE PROFIT (SELL)"
     
-    if profit_pct <= -10.0 and trend == "DOWN": 
+    if profit_pct <= -10.0: 
         return "STOP LOSS (SELL)"
     
-    # Сигналы на основе RSI
-    if rsi < 30 and trend != "DOWN":
-        return "STRONG BUY (OVERSOLD)"
-    elif rsi > 70 and trend != "UP":
-        return "TAKE PROFIT (OVERBOUGHT)"
-        
+    # Ребалансировка
     if weight_diff < -4.0:
-        if trend == "DOWN": 
-            return "WAIT (BEAR TREND)"
-        else: 
-            return "STRONG BUY (REVERSAL)"
-            
-    if profit_pct < -3.0 and trend == "UP": 
-        return "BUY (AVERAGING)"
+        return "BUY (REBALANCE)"
+    elif weight_diff > 4.0:
+        return "SELL (REBALANCE)"
     
-    # ML-сигналы с высокой уверенностью
-    if ml_signal == "BULLISH" and ml_confidence > 0.7:
-        return "BUY (ML FORECAST)"
-    elif ml_signal == "BEARISH" and ml_confidence > 0.7:
-        return "SELL (ML FORECAST)"
+    # Базовые RSI сигналы
+    if rsi < 30:
+        return "BUY (OVERSOLD)"
+    elif rsi > 70:
+        return "SELL (OVERBOUGHT)"
         
     return "HOLD"
 
@@ -955,9 +612,6 @@ def get_smart_decision(ticker, current_weight, profit_pct, candles, predictor=No
 # ==============================================================================
 def main():
     logger.info("Инициализация алгоритма. Установка соединения с API...")
-    
-    # Инициализация ML-прогнозатора
-    predictor = PricePredictor()
     
     # 1. АВТОРИЗАЦИЯ
     try:
@@ -1030,13 +684,7 @@ def main():
         
         candles = get_historical_candles(figi, days_back=30)
         
-        # Обучение ML-модели на исторических данных этого актива
-        if len(candles) > 20:
-            prices = [parse_money(c.get('close')) for c in candles]
-            if predictor.train(prices):
-                logger.info(f"ML-модель обучена для {clean_ticker}")
-        
-        decision = get_smart_decision(clean_ticker, current_weight, profit_pct, candles, predictor)
+        decision = get_smart_decision(clean_ticker, current_weight, profit_pct, candles)
         
         portfolio_data.append({
             'ticker': clean_ticker,

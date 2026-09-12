@@ -1,0 +1,17 @@
+{
+  "rebalance_threshold": 5.0,
+  "timezone": "Europe/Moscow",
+  "daily_report_time": "08:00",
+  "risk_profile": "balanced",
+  "optimization_settings": {
+    "risk_free_rate": 0.02,
+    "max_allocation": 0.20,
+    "min_allocation": 0.05,
+    "optimization_frequency_days": 7
+  },
+  "notification_settings": {
+    "send_daily_report": true,
+    "send_on_significant_deviation": true,
+    "deviation_threshold": 10.0
+  }
+}

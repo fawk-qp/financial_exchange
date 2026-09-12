@@ -23,10 +23,8 @@ void PortfolioOptimizer::add_asset(const std::string& ticker, const std::string&
     asset.returns = returns;
     asset.current_price = current_price;
     
-    // Calculate expected return (mean)
     asset.expected_return = std::accumulate(returns.begin(), returns.end(), 0.0) / returns.size();
     
-    // Calculate volatility (standard deviation)
     double mean = asset.expected_return;
     double variance = 0.0;
     for (double ret : returns) {
@@ -126,11 +124,9 @@ double PortfolioOptimizer::calculate_sharpe_ratio(double portfolio_return, doubl
 }
 
 bool PortfolioOptimizer::validate_allocation(const std::vector<double>& weights) {
-    // Check sum of weights is approximately 1.0
     double sum = std::accumulate(weights.begin(), weights.end(), 0.0);
     if (std::abs(sum - 1.0) > 0.01) return false;
     
-    // Check no single asset exceeds max allocation
     for (double weight : weights) {
         if (weight > max_allocation_ + 0.01) return false;
         if (weight < -0.01) return false; // No short selling
