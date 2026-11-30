@@ -1,5 +1,7 @@
 # Financial Portfolio Manager - Гибридная C++/Python Система
 
+[![CI](https://github.com/fawk-qp/financial_exchange/actions/workflows/ci.yml/badge.svg)](https://github.com/fawk-qp/financial_exchange/actions/workflows/ci.yml)
+
 > **Что это:** экспериментальная система управления инвестиционным портфелем с гибридным ядром C++/Python и Telegram-интерфейсом.
 > **Зачем:** инженерный полигон для MPT-оптимизации, риск-профилирования и интеграции нативного кода с Python через pybind11.
 > **Как запустить:** `pip install -r requirements.txt` → `build_cpp.bat` (опционально) → `python telegram_bot.py`.

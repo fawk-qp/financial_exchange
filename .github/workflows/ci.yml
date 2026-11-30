@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install minimal deps (offline-safe subset)
+        run: pip install numpy cryptography pytest
+
+      - name: Compile check
+        run: python -m compileall -q portfolio_optimizer.py secure_storage.py risk_profiler.py bench_optimizer.py
+
+      - name: Optimizer benchmark smoke test
+        run: python bench_optimizer.py --assets 5 --iters 3 --returns 100
+
+      - name: Unit test (offline-safe)
+        run: python -m pytest test_system.py::test_optimizer -q
