@@ -1,28 +1,18 @@
 import yfinance as yf
 
-# Test basic yfinance functionality
-print("Testing yfinance...")
+def main():
+    print("Testing yfinance...")
+    try:
+        for ticker in ("SBER", "SBER.ME"):
+            history = yf.Ticker(ticker).history(period="1mo")
+            if history.empty:
+                print(f"❌ No data for {ticker}")
+            else:
+                print(f"✅ {ticker} data: {len(history)} data points")
+                print(f"Latest price: {history['Close'].iloc[-1]:.2f}")
+    except Exception as e:
+        print(f"❌ Error: {e}")
 
-try:
-    # Test with simple ticker
-    stock = yf.Ticker('SBER')
-    hist = stock.history(period='1mo')
-    
-    if not hist.empty:
-        print(f"✅ SBER data: {len(hist)} data points")
-        print(f"Latest price: {hist['Close'].iloc[-1]:.2f}")
-    else:
-        print("❌ No data for SBER")
-        
-    # Test with .ME suffix
-    stock_me = yf.Ticker('SBER.ME')
-    hist_me = stock_me.history(period='1mo')
-    
-    if not hist_me.empty:
-        print(f"✅ SBER.ME data: {len(hist_me)} data points")
-        print(f"Latest price: {hist_me['Close'].iloc[-1]:.2f}")
-    else:
-        print("❌ No data for SBER.ME")
-        
-except Exception as e:
-    print(f"❌ Error: {e}")
+
+if __name__ == "__main__":
+    main()

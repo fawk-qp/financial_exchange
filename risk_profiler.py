@@ -4,7 +4,7 @@ Risk Profiling Module for Investor Assessment
 """
 
 import logging
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
@@ -22,7 +22,7 @@ class RiskProfiler:
     
     def __init__(self):
         self.questions = self._initialize_questions()
-        self.user_answers: Dict[str, Dict[str, int]] = {}
+        self.user_answers: Dict[int, Dict[str, int]] = {}
     
     def _initialize_questions(self) -> List[RiskQuestion]:
         """Инициализация вопросов для оценки риска"""
@@ -91,7 +91,7 @@ class RiskProfiler:
                 return question
         raise ValueError(f"Вопрос с ID {question_id} не найден")
     
-    def get_next_question(self, user_id: int) -> RiskQuestion:
+    def get_next_question(self, user_id: int) -> Optional[RiskQuestion]:
         """Получить следующий вопрос для пользователя"""
         answered_questions = self.user_answers.get(user_id, {}).keys()
         
@@ -103,6 +103,10 @@ class RiskProfiler:
     
     def save_answer(self, user_id: int, question_id: str, score: int):
         """Сохранить ответ пользователя"""
+        question = self.get_question(question_id)
+        if score not in {option_score for _, option_score in question.options}:
+            raise ValueError(f"Недопустимый балл для вопроса {question_id}: {score}")
+
         if user_id not in self.user_answers:
             self.user_answers[user_id] = {}
         
@@ -116,8 +120,10 @@ class RiskProfiler:
                 'profile': 'Неизвестно',
                 'total_score': 0,
                 'max_score': len(self.questions) * 4,
+                'percentage': 0.0,
                 'risk_tolerance': 0.20,
-                'recommendations': []
+                'recommendations': [],
+                'detailed_scores': {}
             }
         
         answers = self.user_answers[user_id]

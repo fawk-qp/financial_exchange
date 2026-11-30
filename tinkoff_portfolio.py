@@ -4,13 +4,10 @@ T-Investments API Integration Module
 """
 
 import requests
-import urllib3
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 from dataclasses import dataclass
-
-urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +63,7 @@ class TinkoffAPI:
         """Получение списка счетов"""
         url = f"{self.base_url}/UsersService/GetAccounts"
         try:
-            resp = requests.post(url, headers=self.get_headers(), json={}, verify=False, timeout=10)
+            resp = requests.post(url, headers=self.get_headers(), json={}, timeout=10)
             if resp.status_code == 200:
                 return resp.json().get('accounts', [])
             else:
@@ -81,7 +78,7 @@ class TinkoffAPI:
         url = f"{self.base_url}/OperationsService/GetPortfolio"
         try:
             resp = requests.post(url, headers=self.get_headers(), 
-                               json={"accountId": account_id}, verify=False, timeout=10)
+                               json={"accountId": account_id}, timeout=10)
             resp.raise_for_status()
             return resp.json()
         except Exception as e:
@@ -94,7 +91,7 @@ class TinkoffAPI:
         try:
             resp = requests.post(url, headers=self.get_headers(), 
                                json={"idType": "INSTRUMENT_ID_TYPE_FIGI", "id": figi, "classCode": ""}, 
-                               verify=False, timeout=10)
+                               timeout=10)
             if resp.status_code == 200:
                 inst = resp.json().get('instrument', {})
                 return inst.get('ticker', figi), inst.get('name', 'Неизвестно'), inst.get('figi', figi)
@@ -114,7 +111,7 @@ class TinkoffAPI:
             "interval": "CANDLE_INTERVAL_DAY"
         }
         try:
-            resp = requests.post(url, headers=self.get_headers(), json=payload, verify=False, timeout=10)
+            resp = requests.post(url, headers=self.get_headers(), json=payload, timeout=10)
             if resp.status_code == 200:
                 return resp.json().get('candles', [])
         except Exception as e:
@@ -188,13 +185,14 @@ class TinkoffAPI:
         try:
             url = f"{self.base_url}/OperationsService/GetWithdrawMargins"
             resp = requests.post(url, headers=self.get_headers(), 
-                                   json={"accountId": account_id}, verify=False, timeout=10)
+                                   json={"accountId": account_id}, timeout=10)
             if resp.status_code == 200:
                 margins = resp.json()
                 available_cash = self.parse_money(margins.get('money', {}).get('available', {}))
             else:
                 available_cash = 0.0
-        except:
+        except requests.exceptions.RequestException as e:
+            logger.error(f"Ошибка при получении доступных средств: {e}")
             available_cash = 0.0
         
         logger.info(f"Портфель: {len(positions)} позиций, общая стоимость: {total_value:.2f}, доступно: {available_cash:.2f}")

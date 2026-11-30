@@ -3,19 +3,43 @@ Telegram Portfolio Optimization Bot with T-Investments Integration
 Professional Russian Interface + C++/Python Hybrid Architecture
 """
 
-# Load environment variables FIRST
 from dotenv import load_dotenv
-load_dotenv()
 
-# Core imports
 import asyncio
+import math
 import os
 import logging
 import json
-from datetime import datetime, time
+import sys
+from datetime import datetime
+from html import escape
+from pathlib import Path
 from typing import Dict, List
 from dataclasses import dataclass
 from zoneinfo import ZoneInfo
+
+logger = logging.getLogger(__name__)
+TELEGRAM_BOT_TOKEN = None
+TINKOFF_TOKEN = None
+
+
+def load_credentials():
+    global TELEGRAM_BOT_TOKEN, TINKOFF_TOKEN
+
+    load_dotenv()
+    try:
+        from secure_storage import init_tokens_from_env, get_token
+        init_tokens_from_env()
+        TELEGRAM_BOT_TOKEN = get_token("TELEGRAM_BOT_TOKEN")
+        TINKOFF_TOKEN = get_token("TINKOFF_TOKEN")
+    except ImportError:
+        logger.warning("Secure storage not available, using environment variables")
+
+    if not TELEGRAM_BOT_TOKEN:
+        TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("TG_BOT_TOKEN")
+    if not TINKOFF_TOKEN:
+        TINKOFF_TOKEN = os.getenv("TINKOFF_TOKEN") or os.getenv("T_INVEST_TOKEN")
+
 
 # Telegram imports
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
@@ -37,26 +61,6 @@ import time
 
 # Risk profiler import
 from risk_profiler import risk_profiler
-
-# Configuration - MUST come after load_dotenv()
-# Инициализация безопасного хранилища токенов
-try:
-    from secure_storage import init_tokens_from_env, get_token
-    init_tokens_from_env()
-    
-    TELEGRAM_BOT_TOKEN = get_token("TELEGRAM_BOT_TOKEN")
-    TINKOFF_TOKEN = get_token("TINKOFF_TOKEN")
-    
-    # Fallback to environment if secure storage fails
-    if not TELEGRAM_BOT_TOKEN:
-        TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("TG_BOT_TOKEN")
-    if not TINKOFF_TOKEN:
-        TINKOFF_TOKEN = os.getenv("TINKOFF_TOKEN") or os.getenv("T_INVEST_TOKEN")
-        
-except ImportError:
-    logger.warning("Secure storage not available, using environment variables")
-    TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("TG_BOT_TOKEN")
-    TINKOFF_TOKEN = os.getenv("TINKOFF_TOKEN") or os.getenv("T_INVEST_TOKEN")
 
 # Configure logging with rotation
 from logging.handlers import RotatingFileHandler
@@ -91,14 +95,16 @@ def setup_logging():
     
     return logging.getLogger(__name__)
 
-logger = setup_logging()
-
 # Tinkoff API integration
 from tinkoff_portfolio import TinkoffAPI, TinkoffPortfolio, TinkoffPosition
 
 # C++ Core integration
+CPP_BUILD_DIR = Path(__file__).parent / "cpp_core" / "build"
+if CPP_BUILD_DIR.is_dir() and str(CPP_BUILD_DIR) not in sys.path:
+    sys.path.insert(0, str(CPP_BUILD_DIR))
+
 try:
-    import cpp_core
+    import portfolio_core as cpp_core
     CPP_CORE_AVAILABLE = True
     logger.info("C++ core loaded successfully")
 except ImportError:
@@ -111,7 +117,7 @@ from portfolio_optimizer import PortfolioOptimizer as PythonPortfolioOptimizer
 # Load portfolio configuration
 def load_portfolio_config():
     """Загружает конфигурацию портфеля из JSON файла"""
-    config_path = "portfolio_config.json"
+    config_path = Path(__file__).with_name("portfolio_config.json")
     try:
         with open(config_path, 'r', encoding='utf-8') as f:
             return json.load(f)
@@ -139,6 +145,7 @@ def load_portfolio_config():
         return {}
 
 portfolio_config = load_portfolio_config()
+ACTION_LOG_PATH = Path(__file__).with_name("actions.log")
 
 # Action logger
 def log_action(action: str, details: dict, user_id: int = None):
@@ -151,7 +158,7 @@ def log_action(action: str, details: dict, user_id: int = None):
             "details": details
         }
         
-        with open("actions.log", "a", encoding="utf-8") as f:
+        with open(ACTION_LOG_PATH, "a", encoding="utf-8") as f:
             f.write(json.dumps(log_entry, ensure_ascii=False) + "\n")
             
         logger.info(f"Action logged: {action} for user {user_id}")
@@ -236,48 +243,52 @@ def format_comparison_report(user_id: int) -> str:
     
     weights = portfolio.get('weights', {})
     user_port = user.portfolio_data if user.portfolio_data else {}
-    
-    for ticker, weight in sorted(weights.items(), key=lambda x: x[1], reverse=True):
-        if weight < 0.01:  # Пропускаем незначительные доли
+
+    current_positions = {}
+    if user.tinkoff_portfolio:
+        current_positions = {
+            position.ticker: position
+            for position in user.tinkoff_portfolio.positions
+        }
+
+    tickers = set(weights) | set(current_positions)
+    for ticker in sorted(tickers, key=lambda item: weights.get(item, 0), reverse=True):
+        weight = weights.get(ticker, 0.0)
+        current_position = current_positions.get(ticker)
+        if weight < 0.01 and current_position is None:
             continue
         
         asset_info = user_port.get(ticker, {})
         current_price = asset_info.get('current_price', 0)
+        if not current_price and current_position:
+            current_price = current_position.current_price
         name = asset_info.get('name', ticker)
-        
-        # Calculate shares to buy
-        if current_price > 0:
-            shares_to_buy = (user.budget * weight) / current_price
-            investment_amount = user.budget * weight
-        else:
-            shares_to_buy = 0
-            investment_amount = 0
-        
-        # Generate justification
+
+        target_value = user.budget * weight
+        current_value = current_position.current_value if current_position else 0.0
+        trade_value = target_value - current_value
+        shares_to_trade = trade_value / current_price if current_price > 0 else 0.0
+        investment_amount = abs(trade_value)
+
         justification = "Оптимизирует коэффициент Шарпа"
         if weight > 0.15:
             justification = "Высокая доходность при умеренном риске"
         elif weight < 0.05:
             justification = "Стабилизирующий актив для диверсификации"
-        
-        # Check if this is a sell recommendation (if we have current position)
-        action = "ПОКУПАТЬ"
-        if user.tinkoff_portfolio:
-            current_pos = next((p for p in user.tinkoff_portfolio.positions if p.ticker == ticker), None)
-            if current_pos:
-                current_weight = (current_pos.current_value / user.tinkoff_portfolio.total_value * 100) if user.tinkoff_portfolio.total_value > 0 else 0
-                if current_weight > weight + 5:  # Если текущая доля значительно выше оптимальной
-                    action = "ПРОДАВАТЬ"
-                    shares_to_sell = current_pos.quantity * ((current_weight - weight) / 100)
-                    shares_to_buy = -shares_to_sell
-                    investment_amount = abs(shares_to_buy * current_price)
-                    justification = "Снижает концентрацию риска"
+
+        if trade_value < -0.01:
+            action = "ПРОДАВАТЬ"
+            justification = "Снижает концентрацию риска"
+        elif trade_value > 0.01:
+            action = "ПОКУПАТЬ"
+        else:
+            action = "ДЕРЖАТЬ"
         
         report += f"""
-🔹 <b>{ticker}</b> - {name}
+🔹 <b>{escape(str(ticker))}</b> - {escape(str(name))}
    💵 <b>Сумма:</b> {investment_amount:,.2f} ₽
    📊 <b>Оптимальная доля:</b> {weight*100:.1f}%
-   📈 <b>Акций:</b> {abs(shares_to_buy):.2f}
+   📈 <b>Акций:</b> {abs(shares_to_trade):.2f}
    💰 <b>Цена:</b> {current_price:,.2f} ₽
    📝 <b>Обоснование:</b> {justification}
    ⚡️ <b>Действие:</b> {action}
@@ -325,7 +336,7 @@ def fetch_tinkoff_data(figi, days_back=30):
     }
     
     try:
-        resp = requests.post(url, headers=get_tinkoff_headers(), json=payload, verify=False, timeout=10)
+        resp = requests.post(url, headers=get_tinkoff_headers(), json=payload, timeout=10)
         if resp.status_code == 200:
             return resp.json().get('candles', [])
     except Exception as e:
@@ -336,7 +347,7 @@ def get_tinkoff_instrument_info(figi):
     """Получение информации об инструменте из Tinkoff API"""
     url = "https://invest-public-api.tinkoff.ru/rest/tinkoff.public.invest.api.contract.v1.InstrumentsService/GetInstrumentBy"
     try:
-        resp = requests.post(url, headers=get_tinkoff_headers(), json={"idType": "INSTRUMENT_ID_TYPE_FIGI", "id": figi, "classCode": ""}, verify=False, timeout=10)
+        resp = requests.post(url, headers=get_tinkoff_headers(), json={"idType": "INSTRUMENT_ID_TYPE_FIGI", "id": figi, "classCode": ""}, timeout=10)
         if resp.status_code == 200:
             inst = resp.json().get('instrument', {})
             return inst.get('ticker', figi), inst.get('name', 'Неизвестно'), inst.get('figi', figi)
@@ -683,7 +694,7 @@ async def budget_amount_received(update: Update, context: ContextTypes):
     
     try:
         budget = float(update.message.text)
-        if budget <= 0:
+        if not math.isfinite(budget) or budget <= 0:
             await update.message.reply_text("❌ Бюджет должен быть положительным числом. Попробуйте снова:")
             return BUDGET_AMOUNT
         
@@ -858,6 +869,14 @@ async def cancel_conversation(update: Update, context: ContextTypes):
     await update.message.reply_text("❌ Операция отменена. Используйте /rebalance для начала.")
     return ConversationHandler.END
 
+
+async def cancel_analysis(update: Update, context: ContextTypes):
+    query = update.callback_query
+    await query.answer()
+    await query.edit_message_text("❌ Анализ отменён. Используйте /rebalance для начала.")
+    return ConversationHandler.END
+
+
 async def status_command(update: Update, context: ContextTypes):
     """Обработчик команды /status"""
     user_id = update.effective_user.id
@@ -936,7 +955,22 @@ async def what_to_do_command(update: Update, context: ContextTypes):
         optimizer.set_max_allocation(opt_settings.get("max_allocation", 0.20))
         
         # Запускаем оптимизацию
-        optimization_result = optimizer.optimize_portfolio()
+        raw_result = optimizer.optimize_portfolio()
+        if CPP_CORE_AVAILABLE:
+            optimization_result = {
+                'success': raw_result.success,
+                'error_message': raw_result.error_message,
+                'optimal_portfolio': {
+                    'expected_return': raw_result.optimal_portfolio.expected_return,
+                    'volatility': raw_result.optimal_portfolio.volatility,
+                    'sharpe_ratio': raw_result.optimal_portfolio.sharpe_ratio,
+                    'weights': dict(raw_result.optimal_portfolio.weights),
+                    'max_allocation_limit': raw_result.optimal_portfolio.max_allocation_limit
+                },
+                'recommendations': raw_result.recommendations
+            }
+        else:
+            optimization_result = raw_result
         
         if not optimization_result['success']:
             await update.message.reply_text(f"❌ Ошибка оптимизации: {optimization_result['error_message']}")
@@ -1212,6 +1246,10 @@ async def profile_command(update: Update, context: ContextTypes):
 def format_portfolio_report(portfolio: TinkoffPortfolio) -> str:
     """Форматирует отчёт о портфеле"""
     now = datetime.now().strftime("%d.%m.%Y | %H:%M")
+    profit_pct = (
+        portfolio.total_profit / portfolio.total_value * 100
+        if portfolio.total_value > 0 else 0
+    )
     
     report = f"""
 📊 <b>МОЙ ПОРТФЕЛЬ</b>
@@ -1220,7 +1258,7 @@ def format_portfolio_report(portfolio: TinkoffPortfolio) -> str:
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 💰 <b>СТОИМОСТЬ:</b> {portfolio.total_value:,.2f} ₽
-📈 <b>ПРИБЫЛЬ:</b> {portfolio.total_profit:+,.2f} ₽ ({portfolio.total_profit/portfolio.total_value*100:+.1f}%)
+📈 <b>ПРИБЫЛЬ:</b> {portfolio.total_profit:+,.2f} ₽ ({profit_pct:+.1f}%)
 💵 <b>СВОБОДНЫЕ СРЕДСТВА:</b> {portfolio.available_cash:,.2f} ₽
 🔹 <b>ПОЗИЦИЙ:</b> {len(portfolio.positions)}
 
@@ -1269,30 +1307,16 @@ async def risk_profile_command(update: Update, context: ContextTypes):
     user = user_data_store[user_id]
     
     # Reset risk profiling
-    risk_profiler.reset_user(user_id)
+    risk_profiler.reset_user_answers(user_id)
     
     # Get first question
-    question_data = risk_profiler.get_next_question(user_id)
+    question = risk_profiler.get_next_question(user_id)
     
-    if question_data:
-        question_text = f"""
-🎯 <b>ОЦЕНКА РИСК-ПРОФИЛЯ</b>
-
-Вопрос {question_data['current_question']}/5:
-
-{question_data['question']}
-
-"""
-        
-        for i, option in enumerate(question_data['options'], 1):
-            question_text += f"{i}. {option}\n"
-        
-        question_text += "\nПожалуйста, введите номер ответа (1-5):"
-        
-        await update.message.reply_text(question_text)
-        
-        # Return conversation state (would need proper conversation handler)
-        # For now, we'll handle it inline
+    if question:
+        question_text = risk_profiler.format_question_message(
+            question, (1, len(risk_profiler.questions))
+        )
+        await update.message.reply_text(question_text, parse_mode='HTML')
         return RISK_PROFILE
     else:
         await update.message.reply_text("❌ Ошибка при загрузке вопросов")
@@ -1302,79 +1326,62 @@ async def risk_answer_received(update: Update, context: ContextTypes):
     """Обработчик ответов на вопросы риск-профиля"""
     user_id = update.effective_user.id
     user = user_data_store.get(user_id)
+    question = risk_profiler.get_next_question(user_id)
+
+    if question is None or user is None:
+        await update.message.reply_text("Опрос завершён. Используйте /risk_profile, чтобы пройти его снова.")
+        return ConversationHandler.END
     
     try:
         answer = int(update.message.text)
-        if not 1 <= answer <= 5:
-            await update.message.reply_text("❌ Введите число от 1 до 5:")
+        if not 1 <= answer <= len(question.options):
+            await update.message.reply_text(
+                f"❌ Введите число от 1 до {len(question.options)}:"
+            )
             return RISK_PROFILE
         
-        # Submit answer
-        risk_profiler.submit_answer(user_id, answer)
+        score = question.options[answer - 1][1]
+        risk_profiler.save_answer(user_id, question.question_id, score)
         
         # Get next question or result
-        question_data = risk_profiler.get_next_question(user_id)
+        next_question = risk_profiler.get_next_question(user_id)
         
-        if question_data:
-            question_text = f"""
-🎯 <b>ОЦЕНКА РИСК-ПРОФИЛЯ</b>
-
-Вопрос {question_data['current_question']}/5:
-
-{question_data['question']}
-
-"""
-            
-            for i, option in enumerate(question_data['options'], 1):
-                question_text += f"{i}. {option}\n"
-            
-            question_text += "\nПожалуйста, введите номер ответа (1-5):"
-            
-            await update.message.reply_text(question_text)
+        if next_question:
+            question_number = len(risk_profiler.user_answers[user_id]) + 1
+            question_text = risk_profiler.format_question_message(
+                next_question,
+                (question_number, len(risk_profiler.questions)),
+            )
+            await update.message.reply_text(question_text, parse_mode='HTML')
             return RISK_PROFILE
         else:
-            # Get final result
-            result = risk_profiler.get_result(user_id)
-            
-            if result:
-                user.risk_profile = result['profile']
-                user.risk_tolerance = result['tolerance']
-                
-                result_text = f"""
-✅ <b>ВАШ РИСК-ПРОФИЛЬ ОПРЕДЕЛЕН</b>
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-🎯 <b>Профиль:</b> {result['profile']}
-📊 <b>Толерантность к риску:</b> {result['tolerance']*100:.1f}%
-💰 <b>Рекомендуемая диверсификация:</b> {result['diversification']}
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-<i>Используйте /rebalance для оптимизации портфеля
-с учетом вашего риск-профиля</i>
-"""
-                
-                await update.message.reply_text(result_text, parse_mode='HTML')
-                return ConversationHandler.END
-            else:
-                await update.message.reply_text("❌ Ошибка при расчете результата")
-                return ConversationHandler.END
+            result = risk_profiler.calculate_risk_profile(user_id)
+            user.risk_profile = result['profile']
+            user.risk_tolerance = result['risk_tolerance']
+            await update.message.reply_text(
+                risk_profiler.format_results_message(user_id),
+                parse_mode='HTML',
+            )
+            return ConversationHandler.END
                 
     except ValueError:
-        await update.message.reply_text("❌ Введите число от 1 до 5:")
+        await update.message.reply_text(
+            f"❌ Введите число от 1 до {len(question.options)}:"
+        )
         return RISK_PROFILE
 
 def main():
     """Главная функция для запуска бота"""
-    global bot_application
+    global bot_application, logger
+    logger = setup_logging()
+    load_credentials()
     
     # Check token
     if not TELEGRAM_BOT_TOKEN:
         logger.error("TELEGRAM_BOT_TOKEN не найден в переменных окружения")
         return
     
-    logger.info(f"Используется токен: {TELEGRAM_BOT_TOKEN[:10]}...")
+    logger.info("Telegram bot token is configured")
     
     # Create application with error handling
     try:
@@ -1400,7 +1407,6 @@ def main():
     application.add_handler(CommandHandler("suggest", suggest_command))
     application.add_handler(CommandHandler("profile", profile_command))
     application.add_handler(CommandHandler("what_to_do", what_to_do_command))
-    application.add_handler(CommandHandler("risk_profile", risk_profile_command))
     
     # Conversation handler for rebalance flow
     rebalance_handler = ConversationHandler(
@@ -1409,7 +1415,10 @@ def main():
             BUDGET_TYPE: [CallbackQueryHandler(budget_type_selected)],
             BUDGET_AMOUNT: [MessageHandler(filters.TEXT & ~filters.COMMAND, budget_amount_received)],
             RISK_PROFILE: [CallbackQueryHandler(risk_profile_selected)],
-            CONFIRMATION: [CallbackQueryHandler(start_analysis)]
+            CONFIRMATION: [
+                CallbackQueryHandler(start_analysis, pattern="^start_analysis$"),
+                CallbackQueryHandler(cancel_analysis, pattern="^cancel$"),
+            ],
         },
         fallbacks=[CommandHandler("cancel", cancel_conversation)]
     )
@@ -1444,30 +1453,22 @@ def main():
         )
         logger.info(f"Scheduled daily report at {daily_time} {timezone_str}")
     
-    scheduler.start()
-    logger.info("Scheduler started")
-    
-    # Start bot
-    logger.info("Starting bot...")
     try:
-        application.run_polling()
-    except KeyboardInterrupt:
-        logger.info("Bot stopped by user")
-    finally:
-        scheduler.shutdown()
-        logger.info("Scheduler shutdown")
-    
-    # Start bot with conflict handling
-    logger.info("Запуск Telegram бота...")
-    try:
+        scheduler.start()
+        logger.info("Scheduler started")
+        logger.info("Starting bot...")
         application.run_polling(
             allowed_updates=Update.ALL_TYPES,
-            drop_pending_updates=True
+            drop_pending_updates=True,
         )
-    except Exception as e:
-        logger.error(f"Ошибка при запуске бота: {e}")
-        if "Conflict" in str(e):
-            logger.error("Конфликт с другим экземпляром бота. Убедитесь, что только один экземпляр запущен.")
+    except KeyboardInterrupt:
+        logger.info("Bot stopped by user")
+    except Exception:
+        logger.exception("Ошибка при запуске бота")
+    finally:
+        if scheduler.running:
+            scheduler.shutdown()
+            logger.info("Scheduler shutdown")
 
 if __name__ == '__main__':
     main()

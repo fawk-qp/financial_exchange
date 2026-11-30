@@ -1,5 +1,6 @@
 {
     "python-envs.defaultEnvManager": "ms-python.python:system",
     "python.useEnvironmentsExtension": false,
-    "python.defaultInterpreterPath": "C:\\Users\\Lenovo\\AppData\\Roaming\\uv\\python\\cpython-3.14.6-windows-x86_64-none\\python.exe"
+    "python.defaultInterpreterPath": "C:\\Users\\Lenovo\\AppData\\Roaming\\uv\\python\\cpython-3.14.6-windows-x86_64-none\\python.exe",
+    "cmake.sourceDirectory": "${workspaceFolder}/cpp_core"
 }

@@ -4,7 +4,11 @@ Test script to verify the system functionality.
 
 import sys
 import logging
+import os
+import tempfile
+from unittest.mock import patch
 from portfolio_optimizer import PortfolioOptimizer
+from cryptography.fernet import Fernet
 
 # Setup logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
@@ -15,7 +19,7 @@ def test_optimizer():
     logger.info("Testing Portfolio Optimizer...")
     
     # Create optimizer
-    optimizer = PortfolioOptimizer(risk_free_rate=0.02, max_allocation=0.20)
+    optimizer = PortfolioOptimizer(risk_free_rate=0.02, max_allocation=0.34)
     
     # Add some test assets with simulated returns
     test_assets = [
@@ -47,21 +51,25 @@ def test_secure_storage():
     logger.info("Testing Secure Token Storage...")
     
     try:
-        from secure_storage import get_token, store_token
+        from secure_storage import SecureTokenStorage
         
-        # Test storing and retrieving
-        test_token = "test_token_12345"
-        if store_token("TEST_TOKEN", test_token):
-            retrieved = get_token("TEST_TOKEN")
-            if retrieved == test_token:
-                logger.info("Secure storage test passed!")
-                return True
-            else:
-                logger.error("Retrieved token doesn't match")
-                return False
-        else:
-            logger.error("Failed to store test token")
-            return False
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = os.path.join(temp_dir, "tokens.json")
+            with patch.dict(
+                os.environ,
+                {"TOKEN_STORAGE_KEY": Fernet.generate_key().decode()},
+            ):
+                storage = SecureTokenStorage(path)
+                test_token = "test_token_12345"
+                if not storage.store_token("TEST_TOKEN", test_token):
+                    logger.error("Failed to store test token")
+                    return False
+                if storage.get_token("TEST_TOKEN") != test_token:
+                    logger.error("Retrieved token doesn't match")
+                    return False
+
+        logger.info("Secure storage test passed!")
+        return True
     except Exception as e:
         logger.error(f"Secure storage test failed: {e}")
         return False

@@ -2,28 +2,20 @@ import os
 import sys
 import requests
 import time
-import urllib3
 import logging
 import numpy as np
 import matplotlib.pyplot as plt
 from datetime import datetime, timedelta, timezone
 from dotenv import load_dotenv
 
-# Устанавливаем UTF-8 кодировку для консоли Windows
-if sys.platform == 'win32':
-    import codecs
-    sys.stdout = codecs.getwriter('utf-8')(sys.stdout.buffer, 'strict')
-    sys.stderr = codecs.getwriter('utf-8')(sys.stderr.buffer, 'strict')
-
-urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-
-# ==============================================================================
-# АРХИТЕКТУРНЫЙ БЛОК: ИНИЦИАЛИЗАЦИЯ ОКРУЖЕНИЯ
-# ==============================================================================
-load_dotenv()
-
-# Настройка структурированного логирования с ротацией
 from logging.handlers import RotatingFileHandler
+
+
+logger = logging.getLogger(__name__)
+TINKOFF_TOKEN = None
+TG_BOT_TOKEN = None
+TG_CHAT_ID = None
+
 
 def setup_logging():
     """Настройка улучшенного логирования с ротацией"""
@@ -56,33 +48,22 @@ def setup_logging():
     
     return logging.getLogger(__name__)
 
-logger = setup_logging()
+def load_credentials():
+    global TINKOFF_TOKEN, TG_BOT_TOKEN, TG_CHAT_ID
 
-# Инициализация безопасного хранилища токенов
-try:
-    from secure_storage import init_tokens_from_env, get_token
-    init_tokens_from_env()
-    
-    TINKOFF_TOKEN = get_token("TINKOFF_TOKEN")
-    TG_BOT_TOKEN = get_token("TELEGRAM_BOT_TOKEN")
-    TG_CHAT_ID = get_token("TG_CHAT_ID")
-    
-    # Fallback to environment if secure storage fails
-    if not TINKOFF_TOKEN:
-        TINKOFF_TOKEN = os.getenv("TINKOFF_TOKEN")
-    if not TG_BOT_TOKEN:
-        TG_BOT_TOKEN = os.getenv("TG_BOT_TOKEN") or os.getenv("TELEGRAM_BOT_TOKEN")
-    if not TG_CHAT_ID:
-        TG_CHAT_ID = os.getenv("TG_CHAT_ID")
-        
-except ImportError:
-    logger.warning("Secure storage not available, using environment variables")
-    TINKOFF_TOKEN = os.getenv("TINKOFF_TOKEN")
-    TG_BOT_TOKEN = os.getenv("TG_BOT_TOKEN") or os.getenv("TELEGRAM_BOT_TOKEN")
-    TG_CHAT_ID = os.getenv("TG_CHAT_ID")
+    load_dotenv()
+    try:
+        from secure_storage import init_tokens_from_env, get_token
+        init_tokens_from_env()
+        TINKOFF_TOKEN = get_token("TINKOFF_TOKEN")
+        TG_BOT_TOKEN = get_token("TELEGRAM_BOT_TOKEN")
+        TG_CHAT_ID = get_token("TG_CHAT_ID")
+    except ImportError:
+        logger.warning("Secure storage not available, using environment variables")
 
-if not TINKOFF_TOKEN or not TG_BOT_TOKEN or not TG_CHAT_ID:
-    raise ValueError("КРИТИЧЕСКАЯ ОШИБКА: Проверь наличие файла .env и всех ключей в нем!")
+    TINKOFF_TOKEN = TINKOFF_TOKEN or os.getenv("TINKOFF_TOKEN")
+    TG_BOT_TOKEN = TG_BOT_TOKEN or os.getenv("TG_BOT_TOKEN") or os.getenv("TELEGRAM_BOT_TOKEN")
+    TG_CHAT_ID = TG_CHAT_ID or os.getenv("TG_CHAT_ID")
 
 # ==============================================================================
 # МАТРИЦА РИСК-МЕНЕДЖМЕНТА
@@ -182,11 +163,15 @@ def format_tg_report(portfolio_data, total_value, total_profit, risk_report=None
     
     # Добавляем метрики риска если доступны
     if risk_report:
-        var_95 = risk_report['risk_metrics']['portfolio_var_95']
-        max_loss = risk_report['risk_metrics']['max_potential_loss']
-        risk_emoji = "🟡" if var_95 > 0.05 else "🟢"
-        report += f"🔹 <b>VaR (95%)</b>: {risk_emoji} <code>{var_95:.2%}</code>\n"
-        report += f"🔹 <b>Макс. убыток</b>: <code>{max_loss:,.2f} ₽</code>\n".replace(',', ' ')
+        risk_metrics = risk_report['risk_metrics']
+        var_95 = risk_metrics['portfolio_var_95']
+        max_loss = risk_metrics['max_potential_loss']
+        if var_95 is None or max_loss is None:
+            report += "🔹 <b>Риск:</b> недостаточно исторических данных\n"
+        else:
+            risk_emoji = "🟡" if var_95 > 0.05 else "🟢"
+            report += f"🔹 <b>VaR (95%)</b>: {risk_emoji} <code>{var_95:.2%}</code>\n"
+            report += f"🔹 <b>Макс. убыток</b>: <code>{max_loss:,.2f} ₽</code>\n".replace(',', ' ')
     
     report += "\n"
     
@@ -280,7 +265,7 @@ def parse_money(money_dict):
 def get_instrument_info(figi):
     url = "https://invest-public-api.tinkoff.ru/rest/tinkoff.public.invest.api.contract.v1.InstrumentsService/GetInstrumentBy"
     try:
-        resp = requests.post(url, headers=get_headers(), json={"idType": "INSTRUMENT_ID_TYPE_FIGI", "id": figi, "classCode": ""}, verify=False, timeout=10)
+        resp = requests.post(url, headers=get_headers(), json={"idType": "INSTRUMENT_ID_TYPE_FIGI", "id": figi, "classCode": ""}, timeout=10)
         resp.raise_for_status()
         if resp.status_code == 200:
             inst = resp.json().get('instrument', {})
@@ -304,7 +289,7 @@ def get_historical_candles(figi, days_back=30):
         "interval": "CANDLE_INTERVAL_DAY"
     }
     try:
-        resp = requests.post(url, headers=get_headers(), json=payload, verify=False)
+        resp = requests.post(url, headers=get_headers(), json=payload, timeout=10)
         if resp.status_code == 200:
             return resp.json().get('candles', [])
     except Exception as e:
@@ -464,7 +449,7 @@ class RiskManager:
             return []
         returns = []
         for i in range(1, len(prices)):
-            if prices[i-1] != 0:
+            if prices[i - 1] != 0 and np.isfinite(prices[i - 1]) and np.isfinite(prices[i]):
                 returns.append((prices[i] - prices[i-1]) / prices[i-1])
         return returns
     
@@ -476,10 +461,14 @@ class RiskManager:
         """
         if not returns:
             return 0.0
+        if not 0 < confidence_level < 1:
+            raise ValueError("Confidence level must be between 0 and 1")
         
         returns_array = np.array(returns)
+        if not np.isfinite(returns_array).all():
+            raise ValueError("Returns must contain only finite values")
         var = np.percentile(returns_array, (1 - confidence_level) * 100)
-        return abs(var)  # Возвращаем положительное значение потери
+        return max(0.0, -float(var))
     
     @staticmethod
     def calculate_cvar(returns, confidence_level=0.95):
@@ -489,11 +478,15 @@ class RiskManager:
         """
         if not returns:
             return 0.0
+        if not 0 < confidence_level < 1:
+            raise ValueError("Confidence level must be between 0 and 1")
         
         returns_array = np.array(returns)
+        if not np.isfinite(returns_array).all():
+            raise ValueError("Returns must contain only finite values")
         var = np.percentile(returns_array, (1 - confidence_level) * 100)
         cvar = returns_array[returns_array <= var].mean()
-        return abs(cvar)
+        return max(0.0, -float(cvar))
     
     @staticmethod
     def calculate_volatility(returns):
@@ -514,48 +507,70 @@ class RiskManager:
             "recommendations": []
         }
         
-        total_var = 0.0
-        total_volatility = 0.0
+        available_returns = []
         
         for asset in portfolio_data:
             ticker = asset['ticker']
             weight = asset['weight'] / 100  # Конвертация в долю
-            
-            # Симуляция исторических доходностей (в реальном коде нужно получать реальные данные)
-            # Здесь используем упрощенный подход
-            if asset['profit_pct'] != 0:
-                simulated_returns = [asset['profit_pct'] / 100 * 0.1 for _ in range(30)]
-            else:
-                simulated_returns = [0.01 for _ in range(30)]  # Базовая доходность
-            
-            var = RiskManager.calculate_var(simulated_returns)
-            volatility = RiskManager.calculate_volatility(simulated_returns)
-            
-            # Взвешенные метрики риска
-            weighted_var = var * weight
-            weighted_volatility = volatility * weight
-            
-            total_var += weighted_var
-            total_volatility += weighted_volatility
-            
+            returns = asset.get('returns', [])
+            if not returns:
+                risk_report["asset_risks"][ticker] = {
+                    "weight": weight,
+                    "var_95": None,
+                    "volatility": None,
+                    "risk_level": "UNKNOWN",
+                }
+                continue
+
+            var = RiskManager.calculate_var(returns)
+            volatility = RiskManager.calculate_volatility(returns)
+            available_returns.append((weight, returns))
             risk_report["asset_risks"][ticker] = {
                 "weight": weight,
                 "var_95": var,
                 "volatility": volatility,
                 "risk_level": "HIGH" if var > 0.05 else ("MEDIUM" if var > 0.02 else "LOW")
             }
-        
+
+        total_weight = sum(weight for weight, _ in available_returns)
+        missing_weight = sum(
+            asset['weight'] / 100
+            for asset in portfolio_data
+            if not asset.get('returns') and asset['weight'] > 0
+        )
+        if not available_returns or total_weight <= 0 or missing_weight > 1e-12:
+            risk_report["risk_metrics"] = {
+                "portfolio_var_95": None,
+                "portfolio_volatility": None,
+                "max_potential_loss": None,
+                "risk_score": None,
+            }
+            risk_report["recommendations"].append(
+                "Недостаточно исторических данных для оценки риска."
+            )
+            return risk_report
+
+        observation_count = min(len(returns) for _, returns in available_returns)
+        portfolio_returns = [
+            sum(
+                weight / total_weight * returns[-observation_count + index]
+                for weight, returns in available_returns
+            )
+            for index in range(observation_count)
+        ]
+        portfolio_var = RiskManager.calculate_var(portfolio_returns)
+        portfolio_volatility = RiskManager.calculate_volatility(portfolio_returns)
         risk_report["risk_metrics"] = {
-            "portfolio_var_95": total_var,
-            "portfolio_volatility": total_volatility,
-            "max_potential_loss": total_value * total_var,
-            "risk_score": min(100, total_volatility * 100)  # Условный скоринг
+            "portfolio_var_95": portfolio_var,
+            "portfolio_volatility": portfolio_volatility,
+            "max_potential_loss": total_value * portfolio_var,
+            "risk_score": min(100, portfolio_volatility * 100),
         }
         
         # Рекомендации по управлению рисками
-        if total_var > 0.05:
+        if portfolio_var > 0.05:
             risk_report["recommendations"].append("⚠️ Высокий уровень риска - рассмотрите диверсификацию")
-        if total_volatility > 0.3:
+        if portfolio_volatility > 0.3:
             risk_report["recommendations"].append("⚠️ Высокая волатильность - возможно, стоит увеличить долю защитных активов")
         
         return risk_report
@@ -611,11 +626,24 @@ def get_smart_decision(ticker, current_weight, profit_pct, candles):
 # MAIN EVENT LOOP
 # ==============================================================================
 def main():
+    global logger
+    logger = setup_logging()
+    if sys.platform == 'win32':
+        import codecs
+
+        sys.stdout = codecs.getwriter('utf-8')(sys.stdout.buffer, 'strict')
+        sys.stderr = codecs.getwriter('utf-8')(sys.stderr.buffer, 'strict')
+
+    load_credentials()
+    if not TINKOFF_TOKEN or not TG_BOT_TOKEN or not TG_CHAT_ID:
+        logger.error("Ключи TINKOFF_TOKEN, TG_BOT_TOKEN и TG_CHAT_ID должны быть настроены.")
+        return
+
     logger.info("Инициализация алгоритма. Установка соединения с API...")
     
     # 1. АВТОРИЗАЦИЯ
     try:
-        resp = requests.post("https://invest-public-api.tinkoff.ru/rest/tinkoff.public.invest.api.contract.v1.UsersService/GetAccounts", headers=get_headers(), json={}, verify=False)
+        resp = requests.post("https://invest-public-api.tinkoff.ru/rest/tinkoff.public.invest.api.contract.v1.UsersService/GetAccounts", headers=get_headers(), json={}, timeout=10)
         resp.raise_for_status()
         accounts = resp.json().get('accounts', [])
         logger.info(f"Получено {len(accounts)} счетов")
@@ -635,7 +663,7 @@ def main():
 
     # 2. ПОЛУЧЕНИЕ СЛЕПКА ПОРТФЕЛЯ
     try:
-        resp = requests.post("https://invest-public-api.tinkoff.ru/rest/tinkoff.public.invest.api.contract.v1.OperationsService/GetPortfolio", headers=get_headers(), json={"accountId": account_id}, verify=False)
+        resp = requests.post("https://invest-public-api.tinkoff.ru/rest/tinkoff.public.invest.api.contract.v1.OperationsService/GetPortfolio", headers=get_headers(), json={"accountId": account_id}, timeout=10)
         resp.raise_for_status()
         data = resp.json()
     except requests.exceptions.RequestException as e:
@@ -683,7 +711,8 @@ def main():
         total_profit_rub += expected_yield
         
         candles = get_historical_candles(figi, days_back=30)
-        
+        closes = [parse_money(candle.get('close')) for candle in candles]
+        returns = RiskManager.calculate_returns(closes)
         decision = get_smart_decision(clean_ticker, current_weight, profit_pct, candles)
         
         portfolio_data.append({
@@ -692,6 +721,7 @@ def main():
             'weight': current_weight,
             'target': TARGET_ALLOCATION.get(clean_ticker, 0),
             'profit_pct': profit_pct,
+            'returns': returns,
             'decision': decision
         })
         time.sleep(0.1) # Rate-limiting защита от 429 Too Many Requests
@@ -701,8 +731,13 @@ def main():
 
     # Расчет рисков портфеля
     risk_report = RiskManager.assess_portfolio_risk(portfolio_data, total_portfolio_value)
-    logger.info(f"VaR (95%): {risk_report['risk_metrics']['portfolio_var_95']:.2%}")
-    logger.info(f"Потенциальный макс. убыток: {risk_report['risk_metrics']['max_potential_loss']:,.2f} RUB")
+    var_95 = risk_report['risk_metrics']['portfolio_var_95']
+    max_loss = risk_report['risk_metrics']['max_potential_loss']
+    if var_95 is None or max_loss is None:
+        logger.warning("Недостаточно исторических данных для оценки риска портфеля")
+    else:
+        logger.info(f"VaR (95%): {var_95:.2%}")
+        logger.info(f"Потенциальный макс. убыток: {max_loss:,.2f} RUB")
 
     logger.info("Расчеты завершены. Отправка payload-сигнала в Telegram...")
     tg_text = format_tg_report(portfolio_data, total_portfolio_value, total_profit_rub, risk_report)
