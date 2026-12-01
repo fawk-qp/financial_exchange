@@ -22,13 +22,22 @@ jobs:
           cache: pip
 
       - name: Install minimal deps (offline-safe subset)
-        run: pip install numpy cryptography pytest
+        run: pip install numpy scipy cryptography pytest pybind11 cmake
 
       - name: Compile check
         run: python -m compileall -q portfolio_optimizer.py secure_storage.py risk_profiler.py bench_optimizer.py
 
-      - name: Optimizer benchmark smoke test
-        run: python bench_optimizer.py --assets 5 --iters 3 --returns 100
+      - name: Build native optimizer
+        run: |
+          cmake -S cpp_core -B cpp_core/build -DCMAKE_BUILD_TYPE=Release -Dpybind11_DIR="$(python -m pybind11 --cmakedir)"
+          cmake --build cpp_core/build --config Release --parallel 2
+          python -c "from bench_optimizer import load_cpp_module; module = load_cpp_module(); assert module is not None; print('Loaded portfolio_core:', module.__file__)"
 
-      - name: Unit test (offline-safe)
-        run: python -m pytest test_system.py::test_optimizer -q
+      - name: Optimizer comparison smoke tests
+        run: |
+          python bench_optimizer.py --assets 5 --iters 3 --returns 100 --risk-free-rate 0.0002 --max-weight 0.4
+          python bench_optimizer.py --assets 5 --iters 2 --returns 100 --risk-free-rate 0.0002 --max-weight 0.4 --target-return 0.0004
+          python bench_optimizer.py --assets 5 --iters 2 --returns 100 --risk-free-rate 0.0002 --max-weight 0.4 --target-volatility 0.01
+
+      - name: Unit tests (offline-safe)
+        run: python -m pytest test_system.py tests/test_bench_optimizer.py -q
