@@ -29,7 +29,7 @@ jobs:
 
       - name: Build native optimizer
         run: |
-          cmake -S cpp_core -B cpp_core/build -DCMAKE_BUILD_TYPE=Release -Dpybind11_DIR="$(python -m pybind11 --cmakedir)"
+          cmake -S cpp_core -B cpp_core/build -DCMAKE_BUILD_TYPE=Release -DPython3_EXECUTABLE="$(which python)" -Dpybind11_DIR="$(python -m pybind11 --cmakedir)"
           cmake --build cpp_core/build --config Release --parallel 2
           python -c "from bench_optimizer import load_cpp_module; module = load_cpp_module(); assert module is not None; print('Loaded portfolio_core:', module.__file__)"
 

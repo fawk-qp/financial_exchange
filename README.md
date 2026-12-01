@@ -109,6 +109,7 @@ build_cpp.bat
 python -m pip install pybind11 cmake
 cmake -S cpp_core -B cpp_core/build \
   -DCMAKE_BUILD_TYPE=Release \
+  -DPython3_EXECUTABLE="$(which python)" \
   -Dpybind11_DIR="$(python -m pybind11 --cmakedir)"
 cmake --build cpp_core/build --config Release --parallel 2
 python -c "from bench_optimizer import load_cpp_module; assert load_cpp_module() is not None"
