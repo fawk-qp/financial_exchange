@@ -37,7 +37,7 @@ jobs:
         run: |
           python bench_optimizer.py --assets 5 --iters 3 --returns 100 --risk-free-rate 0.0002 --max-weight 0.4
           python bench_optimizer.py --assets 5 --iters 2 --returns 100 --risk-free-rate 0.0002 --max-weight 0.4 --target-return 0.0004
-          python bench_optimizer.py --assets 5 --iters 2 --returns 100 --risk-free-rate 0.0002 --max-weight 0.4 --target-volatility 0.01
+          python bench_optimizer.py --assets 5 --iters 2 --returns 100 --risk-free-rate 0.0002 --max-weight 0.4 --target-volatility 0.009
 
       - name: Unit tests (offline-safe)
         run: python -m pytest test_system.py tests/test_bench_optimizer.py -q

@@ -54,7 +54,7 @@ Examples:
 
 ```bash
 python bench_optimizer.py --assets 5 --iters 2 --returns 100 --max-weight 0.4 --target-return 0.0004
-python bench_optimizer.py --assets 5 --iters 2 --returns 100 --max-weight 0.4 --target-volatility 0.01
+python bench_optimizer.py --assets 5 --iters 2 --returns 100 --max-weight 0.4 --target-volatility 0.009
 ```
 
 Exit status `2` indicates invalid arguments or infeasible allocation constraints. Exit status `1` indicates that an optimizer was available but could not produce a valid portfolio, such as a target outside its feasible range. Native absence alone is not an error when the Python result succeeds.

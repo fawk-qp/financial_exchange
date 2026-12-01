@@ -461,7 +461,7 @@ def _interactive_parameters(args: argparse.Namespace, initial_mode: str) -> dict
         default = (
             args.target_volatility
             if initial_mode == "volatility" and args.target_volatility is not None
-            else 0.01
+            else 0.009
         )
         target_volatility = _prompt_value("Target volatility", default, _parse_finite)
     return {

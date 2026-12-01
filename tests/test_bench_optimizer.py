@@ -414,7 +414,7 @@ class CliTests(unittest.TestCase):
 
         self.assertEqual(result, 0)
         self.assertIn("Mode: target volatility", stdout)
-        self.assertIn("Target volatility: 0.010000", stdout)
+        self.assertIn("Target volatility: 0.009000", stdout)
 
     def test_interactive_rejects_invalid_input_without_hanging(self) -> None:
         result, stdout, _ = self.invoke(
