@@ -1,10 +1,25 @@
-# Financial Exchange
+<p align="center">
+  <img src="./assets/banner.svg" alt="Financial Exchange — Hybrid C++17 & Python Portfolio Optimizer" width="100%" />
+</p>
 
-[![CI](https://github.com/fawk-qp/financial_exchange/actions/workflows/ci.yml/badge.svg)](https://github.com/fawk-qp/financial_exchange/actions/workflows/ci.yml)
+<p align="center">
+  <a href="https://github.com/fawk-qp/financial_exchange/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/fawk-qp/financial_exchange/ci.yml?branch=main&style=flat-square&label=CI&labelColor=090B10&color=34D399" alt="CI" /></a>
+  <img src="https://img.shields.io/badge/Python-3.11%2B-090B10?style=flat-square&labelColor=00F0FF&logo=python&logoColor=090B10" alt="Python 3.11+" />
+  <img src="https://img.shields.io/badge/C%2B%2B17-pybind11-090B10?style=flat-square&labelColor=C026D3&logo=cplusplus&logoColor=FFFFFF" alt="C++17 + pybind11" />
+  <img src="https://img.shields.io/badge/SciPy-SLSQP-090B10?style=flat-square&labelColor=8B5CF6" alt="SciPy SLSQP" />
+  <img src="https://img.shields.io/badge/Tests-30%20Pytest%20%2B%20C%2B%2B%20CI-090B10?style=flat-square&labelColor=FF2A85" alt="30 Pytest + C++ CI" />
+  <img src="https://img.shields.io/badge/License-MIT-090B10?style=flat-square&labelColor=34D399" alt="MIT License" />
+</p>
 
-Experimental portfolio-optimization toolkit with a pure Python backend, an optional C++17 backend exposed through pybind11, and a Russian-language Telegram interface. The repository includes an **offline interactive comparison CLI** that runs on deterministic synthetic returns with no market credentials or network access.
+<p align="center">
+  Experimental Markowitz portfolio-optimization toolkit with a pure Python (<code>SciPy SLSQP</code>) backend, an optional C++17 native backend exposed through <code>pybind11</code>, a deterministic offline interactive comparison CLI, and a Russian-language Telegram interface.
+</p>
 
 > **Disclaimer:** This project is for engineering and educational use only. It does not provide investment advice. Synthetic benchmark results are not forecasts or trading recommendations.
+
+<p align="center">
+  <img src="./assets/divider.svg" alt="" width="100%" />
+</p>
 
 ## Offline portfolio comparison
 
@@ -66,6 +81,10 @@ python bench_optimizer.py --interactive --assets 5 --returns 100 --iters 2 --max
 ```
 
 Press Enter to accept each displayed default, or enter a new value. The prompts cover asset count, observations, iterations, seed, risk-free rate, maximum weight, optimization mode, and the relevant target. Invalid values are explained and prompted again. EOF or Ctrl+C prints `Interactive input cancelled.` and exits without starting an optimization, so scripted runs cannot hang waiting for more input.
+
+<p align="center">
+  <img src="./assets/divider.svg" alt="" width="100%" />
+</p>
 
 ## Backend architecture
 
@@ -140,6 +159,10 @@ After installing and configuring the application dependencies, start the bot wit
 | `/cancel` | Cancel an active guided conversation. |
 
 The original Tinkoff workflow is started separately with `python portfolio.py`.
+
+<p align="center">
+  <img src="./assets/divider.svg" alt="" width="100%" />
+</p>
 
 ## Verification
 
