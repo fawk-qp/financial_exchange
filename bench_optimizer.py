@@ -168,7 +168,7 @@ def build_optimizer(
     if backend == "python":
         if find_spec("scipy") is None:
             raise BackendUnavailable(
-                "SciPy is required for an honest SLSQP benchmark; equal-weight fallback is disabled."
+                "SciPy is required for the SLSQP benchmark; equal-weight fallback is disabled."
             )
         optimizer = PortfolioOptimizer(risk_free_rate, max_weight)
     elif backend == "native":
@@ -423,8 +423,8 @@ def main(argv: list[str] | None = None) -> int:
     for notice in notices:
         print(f"\n{notice}")
     print(
-        "\nNote: SLSQP and native stochastic optimization use different covariance conventions "
-        "and can produce different valid weights and metrics."
+        "\nSLSQP and the native solver use different covariance conventions. "
+        "Check the reported weights and target error before comparing runtimes."
     )
     return 0
 

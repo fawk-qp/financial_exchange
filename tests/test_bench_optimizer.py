@@ -328,7 +328,7 @@ class CliTests(unittest.TestCase):
         self.assertIn("Risk-free rate: 0.010000", stdout)
         self.assertIn("Maximum weight: 0.400000", stdout)
         self.assertIn("Native C++", stdout)
-        self.assertIn("different valid weights", stdout)
+        self.assertIn("Check the reported weights and target error", stdout)
         self.assertEqual(stderr, "")
 
     def test_target_return_flag_selects_target_mode(self) -> None:

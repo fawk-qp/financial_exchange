@@ -17,10 +17,6 @@ target_include_directories(portfolio_core PRIVATE
 
 target_compile_features(portfolio_core PRIVATE cxx_std_17)
 
-if(CMAKE_BUILD_TYPE STREQUAL "Release")
-    target_compile_options(portfolio_core PRIVATE -O3)
-endif()
-
 install(TARGETS portfolio_core
     LIBRARY DESTINATION lib
     ARCHIVE DESTINATION lib

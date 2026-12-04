@@ -1,201 +1,97 @@
-<p align="center">
-  <img src="./assets/banner.svg" alt="Financial Exchange — Hybrid C++17 & Python Portfolio Optimizer" width="100%" />
-</p>
+# Financial Exchange
 
-<p align="center">
-  <a href="https://github.com/fawk-qp/financial_exchange/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/fawk-qp/financial_exchange/ci.yml?branch=main&style=flat-square&label=CI&labelColor=0D1117&color=161B22" alt="CI" /></a>
-  <img src="https://img.shields.io/badge/Python-3.11%2B-242933?style=flat-square&labelColor=0D1117&logo=python&logoColor=F2F4F8" alt="Python 3.11+" />
-  <img src="https://img.shields.io/badge/C%2B%2B17-pybind11-242933?style=flat-square&labelColor=0D1117&logo=cplusplus&logoColor=F2F4F8" alt="C++17 + pybind11" />
-  <img src="https://img.shields.io/badge/SciPy-SLSQP-161B22?style=flat-square&labelColor=0D1117" alt="SciPy SLSQP" />
-  <img src="https://img.shields.io/badge/Tests-30%20Pytest%20%2B%20C%2B%2B%20CI-242933?style=flat-square&labelColor=0D1117" alt="30 Pytest + C++ CI" />
-  <img src="https://img.shields.io/badge/License-MIT-161B22?style=flat-square&labelColor=0D1117" alt="MIT License" />
-</p>
+A Markowitz portfolio optimizer with a SciPy SLSQP backend, an optional C++17 extension built with pybind11, and an offline CLI that compares them on the same inputs.
 
-<p align="center">
-  Markowitz mean-variance portfolio optimizer pairing a <strong>pure Python (<code>SciPy SLSQP</code>)</strong> backend with an optional <strong>C++17 <code>pybind11</code> native core</strong>, a deterministic offline comparison CLI, and a Russian-language Telegram interface.
-</p>
+## Quickstart
 
-> **Disclaimer:** Engineering and educational software only — not investment advice. Synthetic benchmark metrics are deterministic demonstrations, not market forecasts.
+```sh
+python -m pip install numpy scipy cryptography pytest
+python -m pytest -q --tb=short test_system.py tests/test_bench_optimizer.py
+```
 
-<p align="center">
-  <img src="./assets/divider.svg" alt="" width="100%" />
-</p>
+Run from the repository root with Python 3.11. Output captured on Windows:
 
-## Visual Proof & Benchmarks
-
-### Constrained Efficient Frontier (`seed=42`, `max_weight=0.40`)
-
-<p align="center">
-  <img src="./assets/efficient-frontier.png" alt="Markowitz Efficient Frontier on synthetic dataset (seed=42)" width="100%" />
-</p>
-
-### Backend Latency & Sharpe Comparison (`Pure Python SLSQP` vs `C++17 portfolio_core`)
-
-<p align="center">
-  <img src="./assets/backend-benchmark.png" alt="SciPy SLSQP vs C++17 portfolio_core benchmark chart" width="100%" />
-</p>
-
-<p align="center">
-  <img src="./assets/divider.svg" alt="" width="100%" />
-</p>
+```text
+30 passed, 30 subtests passed in 1.65s
+```
 
 ## Architecture
 
-```mermaid
-flowchart LR
-    CLI["bench_optimizer.py CLI / API"] --> GEN["AssetSpec Sequence (seed, returns, prices)"]
-    BOT["telegram_bot.py / portfolio.py"] --> GEN
-    GEN --> PY["Pure Python (SciPy SLSQP · sample cov)"]
-    GEN --> CPP["C++17 pybind11 portfolio_core (Simulated Annealing · pop cov)"]
-    PY --> NORM["Normalized Finite Metrics (return, vol, Sharpe, weights, p95 ms)"]
-    CPP -. "optional native module" .-> NORM
-    NORM --> OUT["Comparison Table / Telegram Recommendations"]
+- [`portfolio_optimizer.py`](portfolio_optimizer.py) uses SciPy SLSQP and sample covariance.
+- [`cpp_core/`](cpp_core/) builds `portfolio_core`, which uses simulated annealing and population covariance.
+- [`bench_optimizer.py`](bench_optimizer.py) gives both backends the same synthetic returns and reports results for whichever backends are available.
+
+## Verification
+
+The offline pytest suite checks the Python optimizer, storage, risk profiling, and the CLI's input validation, backend adapters, and reporting. Comparator tests that use stubs do not exercise the compiled extension.
+
+The [CI workflow](.github/workflows/ci.yml) builds and imports the extension on Ubuntu, runs the CLI in all three modes, and runs the offline pytest suite. CMake does not register any CTest tests.
+
+A local Windows Release build with Clang 23.1.7 and pybind11 3.1.0 loaded `portfolio_core` and completed the same three CLI smoke runs. They check that the native path executes, not that it satisfies every constraint. The local maximum-Sharpe run reported a native maximum weight of `0.409901` against a requested cap of `0.4`.
+
+The other test files are outside the command above. Some integration scripts require market-data access or local credentials.
+
+### Build the native extension
+
+Use the same Python environment for the build and import. Install CMake and pybind11:
+
+```sh
+python -m pip install cmake pybind11
 ```
 
-- `bench_optimizer.py` constructs identical `AssetSpec` inputs once, detects `portfolio_core` dynamically (`cpp_core/build` or Python import path), rejects non-finite outputs, and explicitly reports when the local host runs pure-Python fallback only.
-- Python (`SLSQP`) and C++17 (`portfolio_core` simulated annealing) use different algorithms and covariance conventions (`ddof=1` vs population), so valid portfolios naturally differ slightly in weights and Sharpe ratio.
+On Linux or macOS with a C++17 compiler and Python development headers:
 
-<p align="center">
-  <img src="./assets/divider.svg" alt="" width="100%" />
-</p>
-
-## Deep-Dives
-
-<details>
-<summary><strong>Captured Comparison Tables (Local Pure-Python Fallback vs Ubuntu CI Native C++17)</strong></summary>
-
-### Local host (`Pure Python` fallback, Windows)
-
-```text
-$ python bench_optimizer.py --assets 5 --iters 3 --returns 100 --risk-free-rate 0.0002 --max-weight 0.4
-Metric                Pure Python
----------------------------------
-Expected return          0.000954
-Volatility               0.010545
-Sharpe ratio             0.071486
-Weight sum               1.000000
-Maximum weight           0.400000
-Target error                    -
-Mean runtime (ms)            6.83
-p95 runtime (ms)             7.52
-
-Native C++ comparison unavailable: portfolio_core is not built or could not be imported. Showing pure Python results only.
-```
-
-### Ubuntu CI native build (`Pure Python` vs `Native C++17 portfolio_core`)
-
-| Mode (`assets=5, returns=100, seed=42`) | Backend | Expected Return | Volatility | Sharpe Ratio | Max Weight | Target Error | Mean / p95 (ms) |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Max Sharpe** | Pure Python (SLSQP) | `0.000954` | `0.010545` | `0.071486` | `0.400000` | `-` | `3.51` / `3.60` |
-| **Max Sharpe** | Native C++ (`portfolio_core`) | `0.000990` | `0.010691` | `0.073943` | `0.409680` | `-` | `15.79` / `15.83` |
-| **Target Return (`0.0004`)** | Pure Python (SLSQP) | `0.000400` | `0.008424` | `0.023741` | `0.264445` | `0.000000` | `3.44` / `3.55` |
-| **Target Return (`0.0004`)** | Native C++ (`portfolio_core`) | `0.000400` | `0.008399` | `0.023813` | `0.264913` | `0.000000` | `15.53` / `15.57` |
-| **Target Volatility (`0.0090`)** | Pure Python (SLSQP) | `0.000613` | `0.009000` | `0.045869` | `0.316459` | `0.000000` | `3.79` / `3.84` |
-| **Target Volatility (`0.0090`)** | Native C++ (`portfolio_core`) | `0.000623` | `0.009000` | `0.047053` | `0.319479` | `0.000000` | `15.61` / `15.62` |
-
-</details>
-
-<details>
-<summary><strong>CLI Flags, Target Modes &amp; Exit Status Reference</strong></summary>
-
-| Option | Default | Behavior |
-| --- | ---: | --- |
-| `--assets N` | `10` | Generate `N` synthetic assets; must be positive. |
-| `--returns N` | `250` | Generate `N` return observations per asset; minimum `2`. |
-| `--iters N` | `20` | Run `N` timed iterations after one warmup; must be positive. |
-| `--seed N` | `42` | Set a nonnegative deterministic random seed. |
-| `--risk-free-rate RATE` | `0.02` | Set the finite periodic risk-free rate used in Sharpe calculations. |
-| `--max-weight WEIGHT` | `0.20` | Cap each allocation in `(0, 1]`; `assets * max-weight >= 1`. |
-| `--target-return VALUE` | none | Optimize for a finite expected return instead of maximum Sharpe. |
-| `--target-volatility VALUE` | none | Optimize for a nonnegative finite volatility instead of maximum Sharpe. |
-| `--interactive` | off | Prompt for every parameter, using supplied CLI flags as defaults. |
-
-- `--target-return` and `--target-volatility` are mutually exclusive.
-- Exit status `2` indicates invalid arguments or infeasible constraints; exit status `1` indicates an optimizer failure (such as an unreachable target). Native absence alone is never an error when Python succeeds.
-
-```bash
-python bench_optimizer.py --assets 5 --iters 2 --returns 100 --max-weight 0.4 --target-return 0.0004
-python bench_optimizer.py --assets 5 --iters 2 --returns 100 --max-weight 0.4 --target-volatility 0.009
-```
-
-</details>
-
-<details>
-<summary><strong>Interactive CLI Mode &amp; Telegram Bot Commands</strong></summary>
-
-### Interactive CLI transcript
-
-```console
-$ python bench_optimizer.py --interactive --assets 5 --returns 100 --iters 2 --max-weight 0.4
-Asset count [5]:
-Return observations per asset [100]:
-Benchmark iterations [2]:
-Random seed [42]:
-Periodic risk-free rate [0.02]: 0.0002
-Maximum weight per asset [0.4]:
-Optimization mode (sharpe/return/volatility) [sharpe]: sharpe
-```
-
-Press Enter to accept any shown default. EOF or `Ctrl+C` prints `Interactive input cancelled.` and exits cleanly without hanging.
-
-### Telegram application (`telegram_bot.py` &amp; `portfolio.py`)
-
-Requires `requirements.txt` dependencies and local `.env` credentials (`TG_BOT_TOKEN`, `TINKOFF_TOKEN`, `TG_CHAT_ID`, and optional `TOKEN_STORAGE_KEY` on non-DPAPI platforms). The bot UI remains in Russian; start with `python telegram_bot.py`.
-
-| Command | Handler Behavior |
-| --- | --- |
-| `/start`, `/help` | Show introduction and command overview. |
-| `/rebalance` | Guided portfolio-optimization conversation. |
-| `/risk_profile` | Interactive risk-tolerance questionnaire. |
-| `/profile` | Fetch and display current T-Investments holdings. |
-| `/suggest` | Generate allocation suggestions under active constraints. |
-| `/status` | Report backend and integration health. |
-| `/what_to_do` | Next-step portfolio guidance. |
-| `/cancel` | Abort the active conversation flow. |
-
-</details>
-
-<details>
-<summary><strong>Native C++17 Build &amp; Verification Suite</strong></summary>
-
-### Build `portfolio_core` (Windows &amp; Linux/macOS)
-
-```bat
-:: Windows (inside project venv with MSVC + CMake + pybind11)
-build_cpp.bat
-```
-
-```bash
-# Linux / macOS
-python -m pip install pybind11 cmake
+```sh
 cmake -S cpp_core -B cpp_core/build \
   -DCMAKE_BUILD_TYPE=Release \
-  -DPython3_EXECUTABLE="$(which python)" \
+  -DPython3_EXECUTABLE="$(command -v python)" \
   -Dpybind11_DIR="$(python -m pybind11 --cmakedir)"
-cmake --build cpp_core/build --config Release --parallel 2
-python -c "from bench_optimizer import load_cpp_module; assert load_cpp_module() is not None"
 ```
 
-### Offline &amp; full test verification
+On Windows with MSVC and the Windows SDK, from PowerShell:
 
-```bash
-python -m pytest test_system.py tests/test_bench_optimizer.py -q
-python -m compileall -q portfolio_optimizer.py secure_storage.py risk_profiler.py bench_optimizer.py
+```powershell
+cmake -S cpp_core -B cpp_core/build `
+  -DCMAKE_BUILD_TYPE=Release `
+  "-DPython3_EXECUTABLE=$(python -c 'import sys; print(sys.executable)')" `
+  "-Dpybind11_DIR=$(python -m pybind11 --cmakedir)"
 ```
 
-`test_yfinance.py` and `test_tinkoff_integration.py` are manual network scripts requiring live credentials. Never commit `.env`, `.secure_tokens.json`, tokens, or virtual environments.
+Then build and check that Python can load the module from the repository root:
 
-</details>
-
-<p align="center">
-  <img src="./assets/divider.svg" alt="" width="100%" />
-</p>
-
-## Quick Start
-
-```bash
-python -m pip install "numpy>=1.24" "scipy>=1.11"
-python bench_optimizer.py --assets 5 --iters 3 --returns 100 --risk-free-rate 0.0002 --max-weight 0.4
+```sh
+cmake --build cpp_core/build --config Release
+python -c "from bench_optimizer import load_cpp_module; assert load_cpp_module()"
 ```
 
-MIT License · See [`LICENSE`](LICENSE) · Author: **Radim** ([`@fawk-qp`](https://github.com/fawk-qp))
+For LLVM-MinGW builds, add the toolchain's runtime DLL directory with `os.add_dll_directory` before importing. Without the extension, the CLI reports Python results only.
+
+## Benchmark
+
+To compare runtimes, build the Release extension first and run this workload from the repository root:
+
+```sh
+python bench_optimizer.py
+```
+
+The defaults are maximum Sharpe mode, 10 synthetic assets with 250 observations each, seed `42`, a periodic risk-free rate of `0.02`, and a weight cap of `0.20`. Each backend gets 20 timed calls after one warm-up. The timer includes optimization and result normalization, not asset generation or backend setup. The seed fixes the inputs, not the native solver's randomness.
+
+Compare mean and p95 on the same machine and record the CPU, OS, compiler and build type, and Python, NumPy, and SciPy versions with any timings. Check the reported weights and target error before comparing latency: the solvers differ, and a faster result is not useful if it misses the constraints. No speedup is claimed.
+
+See the [synthetic efficient-frontier plot](assets/efficient-frontier.png) for an illustration of the return and volatility trade-off, not a timing result or a market forecast. This project is not investment advice.
+
+## Other CLI modes
+
+- `--target-return VALUE` and `--target-volatility VALUE` select a target instead of maximum Sharpe. Use only one.
+- `--interactive` prompts for settings; Enter accepts a default, and EOF or Ctrl+C cancels.
+- `--help` lists the defaults and options. Exit `2` means invalid input; exit `1` means optimization failed.
+
+## Telegram bot
+
+Install `requirements.txt` and set `TG_BOT_TOKEN`, `TINKOFF_TOKEN`, and `TG_CHAT_ID` in a local `.env`. On platforms without Windows DPAPI, you can also set `TOKEN_STORAGE_KEY`. Keep credentials out of Git.
+
+Start the Russian-language bot with `python telegram_bot.py`. Use `/help` for commands, `/profile` for holdings, `/risk_profile` for the questionnaire, and `/rebalance` for allocation suggestions.
+
+![](assets/banner.svg)
+
+[MIT license](LICENSE) · Radim ([`fawk-qp`](https://github.com/fawk-qp))
