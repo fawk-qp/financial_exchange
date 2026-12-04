@@ -1,8 +1,23 @@
-![](assets/banner.svg)
+<p align="center">
+  <img src="./assets/banner.svg" alt="Financial Exchange — Hybrid C++17 and Python Markowitz Portfolio Optimizer" width="100%" />
+</p>
 
 # Financial Exchange
 
 A Markowitz portfolio optimizer with a SciPy SLSQP backend, an optional C++17 extension built with pybind11, and an offline CLI that compares them on the same inputs.
+
+<p align="center">
+  <a href="https://github.com/fawk-qp/financial_exchange/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/fawk-qp/financial_exchange/ci.yml?branch=main&style=flat-square&label=CI&labelColor=0B0E14&color=141A24" alt="CI" /></a>
+  <img src="https://img.shields.io/badge/Python-3.11%2B-141A24?style=flat-square&labelColor=0B0E14&logo=python&logoColor=F2F4F8" alt="Python 3.11+" />
+  <img src="https://img.shields.io/badge/C%2B%2B17-pybind11-141A24?style=flat-square&labelColor=0B0E14&logo=cplusplus&logoColor=F2F4F8" alt="C++17 pybind11" />
+  <img src="https://img.shields.io/badge/SciPy-SLSQP-141A24?style=flat-square&labelColor=0B0E14" alt="SciPy SLSQP" />
+  <img src="https://img.shields.io/badge/Tests-30%2F30%20Pass-141A24?style=flat-square&labelColor=0B0E14" alt="30/30 Offline Pytest" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-141A24?style=flat-square&labelColor=0B0E14" alt="MIT license" /></a>
+</p>
+
+<p align="center">
+  <img src="./assets/divider.svg" alt="" width="100%" />
+</p>
 
 ## Quickstart
 
@@ -67,6 +82,10 @@ python -c "from bench_optimizer import load_cpp_module; assert load_cpp_module()
 ```
 
 For LLVM-MinGW builds, add the toolchain's runtime DLL directory with `os.add_dll_directory` before importing. Without the extension, the CLI reports Python results only.
+
+<p align="center">
+  <img src="./assets/divider.svg" alt="" width="100%" />
+</p>
 
 ## Benchmark
 
