@@ -1,3 +1,5 @@
+![](assets/banner.svg)
+
 # Financial Exchange
 
 A Markowitz portfolio optimizer with a SciPy SLSQP backend, an optional C++17 extension built with pybind11, and an offline CLI that compares them on the same inputs.
@@ -91,7 +93,5 @@ See the [synthetic efficient-frontier plot](assets/efficient-frontier.png) for a
 Install `requirements.txt` and set `TG_BOT_TOKEN`, `TINKOFF_TOKEN`, and `TG_CHAT_ID` in a local `.env`. On platforms without Windows DPAPI, you can also set `TOKEN_STORAGE_KEY`. Keep credentials out of Git.
 
 Start the Russian-language bot with `python telegram_bot.py`. Use `/help` for commands, `/profile` for holdings, `/risk_profile` for the questionnaire, and `/rebalance` for allocation suggestions.
-
-![](assets/banner.svg)
 
 [MIT license](LICENSE) · Radim ([`fawk-qp`](https://github.com/fawk-qp))
